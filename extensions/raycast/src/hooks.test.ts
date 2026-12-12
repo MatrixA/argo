@@ -1,10 +1,11 @@
+import { subscribeHub } from "./feed.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import test from "node:test";
 import ts from "typescript";
-import { Hub } from "./core.js";
+import { Hub, HubError } from "./core.js";
 
 test("drafts remain isolated across bridge identities and never write before configuration loads", async () => {
   const source = ts.createSourceFile(
@@ -38,6 +39,9 @@ test("drafts remain isolated across bridge identities and never write before con
     }).outputText,
     {
       exports,
+      randomUUID,
+      environment: { supportPath: "fixture" },
+      withDraftLock: (_root: string, _key: string, work: () => unknown) => work(),
       useState(initial: any) {
         const index = cursor++;
         if (!(index in states)) states[index] = initial;
@@ -126,7 +130,12 @@ function hookHarness(name: "useHub" | "useBridges" | "useDraft", globals: Record
     }).outputText,
     {
       exports,
+      randomUUID,
+      environment: { supportPath: "fixture" },
+      withDraftLock: (_root: string, _key: string, work: () => unknown) => work(),
       AbortController,
+      subscribeHub,
+      HubError,
       setTimeout,
       clearTimeout,
       useState(initial: any) {
@@ -159,7 +168,6 @@ function hookHarness(name: "useHub" | "useBridges" | "useDraft", globals: Record
       LocalStorage: {},
       retainImage: async () => {},
       draftKey: (id: string, identity: string) => `draft:${identity}:${id}`,
-      randomUUID,
       showToast() {},
       Toast: { Style: {} },
       errorText: () => "Bridge unavailable",
@@ -847,4 +855,80 @@ test("native image selection retains bytes before publishing its durable referen
     assert.equal(data.get(key), "keep comment");
     h.cleanup();
   }
+});
+
+test("two views cannot publish two IDs or clear a different durable attempt", async () => {
+  const key = "draft:bridge:one";
+  const data = new Map([[key, "hello"]]);
+  let queue: Promise<unknown> = Promise.resolve();
+  const storage = {
+    async getItem(key: string) {
+      return data.get(key);
+    },
+    async setItem(key: string, value: string) {
+      data.set(key, value);
+    },
+    async removeItem(key: string) {
+      data.delete(key);
+    },
+  };
+  const open = async () => {
+    const h = hookHarness("useDraft", {
+      LocalStorage: storage,
+      withDraftLock: (_root: string, _key: string, fn: () => Promise<unknown>) => {
+        queue = queue.catch(() => {}).then(fn);
+        return queue;
+      },
+    });
+    h.render("one", "bridge");
+    h.flush();
+    await settle();
+    return h.render("one", "bridge");
+  };
+  const a = await open(),
+    b = await open();
+  const results = await Promise.allSettled([a.prepare("hello", "g"), b.prepare("hello", "g")]);
+  assert.deepEqual(
+    results.map((r) => r.status),
+    ["fulfilled", "rejected"],
+  );
+  const first = JSON.parse(data.get(key + ":pending")!);
+  const replacement = JSON.stringify({ ...first, id: "other" });
+  data.set(key + ":pending", replacement);
+  await a.clearIf("hello", undefined, first.id);
+  await a.reject(first.id);
+  assert.equal(data.get(key + ":pending"), replacement);
+  assert.equal(data.get(key), "hello");
+});
+
+test("rapid edits coalesce, and changing back to identical text keeps the newer draft", async () => {
+  const key = "draft:bridge:one";
+  const data = new Map<string, string>();
+  let writes = 0;
+  const h = hookHarness("useDraft", {
+    LocalStorage: {
+      async getItem(key: string) {
+        return data.get(key);
+      },
+      async setItem(k: string, value: string) {
+        if (k === key) writes++;
+        data.set(k, value);
+      },
+      async removeItem(k: string) {
+        data.delete(k);
+      },
+    },
+  });
+  h.render("one", "bridge");
+  h.flush();
+  await settle();
+  const draft = h.render("one", "bridge");
+  for (const text of ["h", "he", "hel", "hell", "hello"]) draft.change(text);
+  const first = await draft.prepare("hello", "g");
+  assert.equal(writes, 1);
+  draft.change("other");
+  draft.change("hello");
+  await draft.clearIf("hello", undefined, first.id);
+  assert.equal(data.get(key), "hello");
+  assert.equal(data.get(key + ":pending"), undefined);
 });

@@ -115,7 +115,7 @@ test("discovery is bounded, signature verified, credential-free and pairs only a
     assert.equal(data.get("active-bridge-v1"), profile.id, "activation uses the configured non-default port range");
     assert.equal(clientCodeIdentity(code), bridgeId);
     assert.throws(() => clientCodeIdentity("ARGO-" + "a".repeat(32)));
-    assert.match(serverSetupPrompt, /github.com\/MatrixA\/argo\/blob\/v0\.1\.4\/docs\/server-setup.md/);
+    assert.match(serverSetupPrompt, /github.com\/MatrixA\/argo\/blob\/v0\.1\.5\/docs\/server-setup.md/);
     assert.match(serverSetupPrompt, /may not be installed/);
   } finally {
     server.closeAllConnections();

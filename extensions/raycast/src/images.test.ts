@@ -1,3 +1,4 @@
+import * as imageFile from "./image-file.js";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -45,6 +46,7 @@ function cache(
         }
       },
       require(name: string) {
+        if (name === "./image-file.js") return imageFile;
         if (name === "@raycast/api") return { environment: { supportPath: root }, LocalStorage: { allItems } };
         if (name === "node:fs/promises" && beforeUnlink) {
           const fs = require(name) as typeof import("node:fs/promises");
@@ -338,6 +340,29 @@ test("cache transaction locks reject another process and are released automatica
       child.kill("SIGKILL");
       await exited;
     }
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("multiple expired images share a single reference scan under the cache lock", async () => {
+  const root = await mkdtemp(join(tmpdir(), "argo-cache-scan-"));
+  let now = Date.now(),
+    scans = 0;
+  try {
+    const images = cache(root, {
+      now: () => now,
+      allItems: async () => {
+        scans++;
+        return {};
+      },
+    });
+    const original = join(root, "image.png");
+    await writeFile(original, png);
+    for (let i = 0; i < 6; i++) await images.importImage(original);
+    now += 8 * 86400_000;
+    await images.importImage(original);
+    assert.equal(scans, 1);
+  } finally {
     await rm(root, { recursive: true, force: true });
   }
 });
