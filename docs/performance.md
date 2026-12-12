@@ -13,7 +13,7 @@ npm test
 npm run test --workspace extensions/raycast
 npm run typecheck
 node scripts/sync-raycast-protocol.mjs --check
-npm run build --workspace extensions/raycast
+npm run build --workspace extensions/raycast -- --output "$PWD/dist/raycast"
 npm run smoke
 ```
 
@@ -63,7 +63,7 @@ The 1,801-second soak exercised a real Connector, isolated Bridge and production
 
 ## Desktop acceptance
 
-A separate development extension with its own LocalStorage, a private Bridge and an isolated Herdr 0.1.18 core were used. The synthetic Agent fixture included more than 200 messages. No user conversation, real model, production extension install or theme setting was changed.
+A separate development extension with its own LocalStorage, a private Bridge and an isolated Herdr 0.1.18 core were used. The synthetic Agent fixture included more than 200 messages. The fixture used no user conversation or real model and left theme settings unchanged. A separate distribution build wrote to the default local Argo extension directory. The commands above specify an isolated output path to avoid that side effect.
 
 - In the light Raycast interface, Enter submitted a test prompt exactly once. Real window testing exposed an automatic selection callback for the newly inserted user message. The corrected view selects that prompt while waiting, then the correlated streaming reply. Arrow navigation kept an earlier message selected through completion. ⌘J returned to the latest reply and ⌘⇧F toggled full-width reading.
 - Recent reopened a saved draft. Stopping the fixture Bridge preserved the draft and exposed reconnect. A development-only probe repeated target lookup and mount of the actual draft hook 30 times against Raycast LocalStorage. p50 was 6.02 ms and p95 was 9.21 ms. This excludes process launch, network verification and native frame rendering. The development log warned about redundant renders during testing, which included a probe that repeatedly mounted an identical static detail. The log does not isolate the cause. These timings do not establish cold-launch p95.

@@ -13,9 +13,11 @@ node scripts/sync-raycast-protocol.mjs --check
 npm run lint --workspace extensions/raycast
 npm run test --workspace extensions/raycast
 npm run typecheck
-npm run raycast:build
+npm run raycast:build -- --output "$PWD/dist/raycast"
 npm test
 ```
+
+Always give validation builds an explicit, disposable `--output` directory. Even with `-e dist`, the CLI otherwise writes to the local Raycast extension directory.
 
 The root `raycast:build` command typechecks and builds the development workspace. The standalone candidate uses the official `ray build -e dist` distribution build. Raycast CLI expects a local `node_modules/.bin/tsc` for distribution checks, which is absent when npm hoists the workspace compiler; use the standalone export for the release gate.
 
@@ -27,7 +29,7 @@ Export reviewed public source to a **new, nonexistent directory**:
 node scripts/prepare-raycast-store.mjs /ABSOLUTE/FRESH/argo
 npm --prefix /ABSOLUTE/FRESH/argo ci --ignore-scripts
 npm --prefix /ABSOLUTE/FRESH/argo run lint
-npm --prefix /ABSOLUTE/FRESH/argo run build
+npm --prefix /ABSOLUTE/FRESH/argo run build -- --output /ABSOLUTE/FRESH/raycast-dist
 ```
 
 The exporter copies production extension source, assets, Store metadata, configuration and documentation. It excludes `src/*.test.ts`, removes the `test` script and test-only `tsx` dependency from the exported manifest, and regenerates the exported lockfile offline without installing packages or running lifecycle scripts. Tests and their runner remain in the Argo development workspace and run before export. The source lockfile pins retained dependency versions; the exporter needs npm and its existing package cache. It does not copy credentials, `.context`, runtime databases, installed dependencies or the enclosing repository. The destination is created exclusively, never overwritten. Exporting and building do not publish anything.

@@ -313,7 +313,7 @@ npm test
 npm run test --workspace extensions/raycast
 npm run typecheck
 npm run build
-npm run raycast:build
+npm run raycast:build -- --output "$PWD/dist/raycast"
 npm run smoke
 npm audit
 ```
