@@ -1,3 +1,4 @@
+import { RowCache, nativeComposer } from "./session-state.js";
 import assert from "node:assert/strict";
 import { messageMarkdown } from "./message-format.js";
 import { createServer } from "node:http";
@@ -155,7 +156,7 @@ function viewLogic(names: string[], globals: Record<string, unknown> = {}, file?
         target: ts.ScriptTarget.ES2023,
       },
     }).outputText + `\n({${names.join(",")}})`,
-    { exports: {}, ...globals },
+    { exports: {}, nativeComposer, RowCache, useMemo: (fn: () => unknown) => fn(), ...globals },
   );
 }
 function selectionLogic(): typeof import("./sessions.js").conversationSelection {
@@ -297,6 +298,9 @@ test("conversation selects the newest assistant and follows only its actively se
     messages: [...history, message("unrelated", 5, "assistant", "another-send")],
   });
   assert.equal(state.selectedItemId, "latest", "unrelated replies do not satisfy the active send");
+  state = select(state, { type: "snapshot", generation: "g1", messages: [...history, message("sent-1", 5, "user")] });
+  assert.equal(state.selectedItemId, "sent-1");
+  state = select(state, { type: "select", id: "sent-1" });
   const reply = message("reply-1", 6, "assistant", "sent-1");
   state = select(state, { type: "snapshot", generation: "g1", messages: [...history, reply] });
   assert.equal(state.selectedItemId, "reply-1", "the matching reply is selected as soon as it appears");
@@ -362,7 +366,7 @@ test("conversation initializes empty and user-only snapshots once without steali
 test("remote setup prompt keeps names as data and clearly discloses pull handoff", () => {
   const code = "ARGO-" + "a".repeat(32);
   const prompt = remotePrompt("backend\nnot a shell command", "http://127.0.0.1:49123", code);
-  assert.ok(prompt.includes("https://github.com/MatrixA/argo/blob/v0.1.4/docs/connect.md"));
+  assert.ok(prompt.includes("https://github.com/MatrixA/argo/blob/v0.1.5/docs/connect.md"));
   assert.ok(prompt.includes(JSON.stringify("backend\nnot a shell command")));
   assert.ok(prompt.includes(code));
   assert.match(prompt, /waiting occupies this session/);
@@ -702,21 +706,14 @@ test("default command resumes the durable bridge reference, validates identity a
           ? []
           : [[last, scenario === "malformed" ? "not json" : saved]],
     );
-    let closed = 0,
-      constructed = 0;
-    const { SessionCommand } = viewLogic(["SessionCommand", "parseLastConversation"], {
+    const globals = {
       ...harness.globals,
       LAST_CONVERSATION_KEY: last,
       portRange: () => [49120],
       getPreferenceValues: () => ({ configPath: "/synthetic/client.json" }),
       loadConnection: async (_storage: unknown, _path: string, id?: string) => {
         loads.push(id);
-        if (scenario === "removed") throw new Error("Removed");
-        return {
-          config: { url: "http://127.0.0.1:1", token },
-          profile: { id: id ?? "active-other" },
-          connectionKey: scenario === "changed" ? "b".repeat(24) : key,
-        };
+        return { profile: { id: id ?? "active-other" }, connectionKey: key };
       },
       recentKey: (identity: string) => `recent-binding:${identity}`,
       LocalStorage: {
@@ -729,42 +726,66 @@ test("default command resumes the durable bridge reference, validates identity a
           data.delete(name);
         },
       },
-      Hub: class {
-        constructor() {
-          constructed++;
-        }
-        async sessions() {
-          if (scenario === "offline") throw new Error("synthetic offline");
-          return { sessions: scenario === "missing" ? [] : [sessionFixture({ revoked: scenario === "revoked" })] };
-        }
-        close() {
-          closed++;
-        }
-      },
-    });
+    };
+    const { SessionCommand } = viewLogic(["SessionCommand"], globals);
     const props = scenario === "browse" ? { recent: false } : scenario === "unscoped" ? { bindingId: "session" } : {};
     SessionCommand(props);
     harness.effects[0]!();
     await new Promise<void>((resolve) => setImmediate(resolve));
     harness.reset();
     const result = SessionCommand(props);
-    if (["valid", "legacy"].includes(scenario)) {
+    if (["malformed", "none", "browse", "unscoped"].includes(scenario)) {
+      assert.equal(result.type, "SessionList");
+      if (scenario !== "browse") assert.ok(result.props.notice);
+    } else {
       assert.equal(result.type, "Conversation");
       assert.equal(result.props.connectionKey, key);
-      assert.equal(result.props.profileId, scenario === "valid" ? "server" : "active-other");
-    } else {
-      assert.equal(result.type, "SessionList");
-      if (scenario !== "browse") assert.ok(result.props.notice, "fallback explains why resume failed");
-    }
-    if (["malformed", "browse", "unscoped"].includes(scenario)) assert.equal(loads.length, 0);
-    else
-      assert.deepEqual(
-        loads,
-        [scenario === "legacy" || scenario === "none" ? undefined : "server"],
-        "the active bridge cannot redirect a durable reference",
+      assert.equal(result.props.profileId, scenario === "legacy" ? "active-other" : "server");
+      assert.equal(result.props.bindingId, "session");
+      const view = viewHarness();
+      const invalidTarget = ["missing", "revoked"].includes(scenario)
+        ? "missing"
+        : scenario === "changed"
+          ? "changed"
+          : undefined;
+      const { Conversation } = viewLogic(
+        [
+          "Conversation",
+          "knownOnline",
+          "interactionGroups",
+          "conversationSelection",
+          "sessionStatus",
+          "sendUnavailable",
+          "project",
+          "title",
+        ],
+        {
+          ...globals,
+          ...view.globals,
+          useNavigation: () => ({}),
+          useHub: (binding: string, profile: string, pin: string) => {
+            assert.deepEqual([binding, profile, pin], ["session", result.props.profileId, key]);
+            return { invalidTarget, loading: !invalidTarget, hub: {}, connection: "connecting" };
+          },
+          useDraft: () => ({ text: "saved draft", ready: true }),
+        },
       );
+      const shell = Conversation(result.props);
+      assert.equal(shell.props.searchText, "saved draft", "restore draft in parallel with verification");
+      assert.ok(!views(shell).some((v) => v.props.title === "Send Message"));
+      for (const run of view.effects) run();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      harness.reset();
+      const final = SessionCommand(props);
+      assert.equal(final.type, invalidTarget ? "SessionList" : "Conversation");
+      if (invalidTarget) assert.ok(final.props.notice);
+    }
+    assert.deepEqual(
+      loads,
+      ["legacy", "none"].includes(scenario) ? [undefined] : [],
+      "pinned references have no validation round trip",
+    );
     assert.deepEqual(removed, ["missing", "revoked"].includes(scenario) ? [last] : []);
-    assert.equal(closed, constructed, "temporary validation clients are always closed");
     if (["offline", "removed", "changed"].includes(scenario)) assert.equal(data.get(last), saved);
     if (!["legacy", "none", "browse"].includes(scenario))
       assert.ok(
@@ -831,7 +852,7 @@ test("opening a valid conversation persists only its bridge, binding and nonsecr
 test("Codex pairing prompt targets its exact existing shared runtime without Claude pull", () => {
   const code = "ARGO-" + "c".repeat(32);
   const prompt = remotePrompt("server-codex", "http://127.0.0.1:49123", code, "codex");
-  assert.match(prompt, /v0\.1\.4\/docs\/connect-codex\.md/);
+  assert.match(prompt, /v0\.1\.5\/docs\/connect-codex\.md/);
   assert.match(prompt, /CODEX_THREAD_ID/);
   assert.match(prompt, /--agent codex/);
   assert.match(prompt, /Do not guess from history/);
@@ -1796,49 +1817,39 @@ test("shared Compose locks duplicate activation synchronously and never navigate
   assert.equal(pops, 0);
 });
 
-test("HC recent opens only its pinned core and always closes validation client without loading native credentials", async () => {
-  for (const scenario of ["valid", "changed", "ended"] as const) {
-    const harness = viewHarness();
-    const target = {
-      kind: "hc",
-      socketPath: "/private/core.sock",
-      hostCoreId: "host",
-      coreId: "remote",
-      terminalId: "t7",
-    };
-    let closed = 0;
-    const { SessionCommand } = viewLogic(["SessionCommand"], {
-      ...harness.globals,
-      LAST_CONVERSATION_KEY: "last-conversation-v1",
-      getPreferenceValues: () => ({}),
-      LocalStorage: { getItem: async () => JSON.stringify(target) },
-      HcClient: {
-        connect: async (path: string) => {
-          assert.equal(path, target.socketPath);
-          return {
-            get: async (received: unknown) => {
-              assert.deepEqual(received, target);
-              if (scenario === "changed") throw new Error("Changed core");
-              return { state: scenario === "ended" ? "finished" : "live" };
-            },
-            close() {
-              closed++;
-            },
-          };
-        },
+test("HC recent hands the pinned target to the screen observer without a second handshake", async () => {
+  const harness = viewHarness();
+  const target = {
+    kind: "hc",
+    socketPath: "/private/core.sock",
+    hostCoreId: "host",
+    coreId: "remote",
+    terminalId: "t7",
+  };
+  const { SessionCommand } = viewLogic(["SessionCommand"], {
+    ...harness.globals,
+    LAST_CONVERSATION_KEY: "last-conversation-v1",
+    getPreferenceValues: () => ({}),
+    LocalStorage: { getItem: async () => JSON.stringify(target) },
+    HcClient: {
+      connect() {
+        assert.fail("no temporary socket");
       },
-      loadConnection() {
-        assert.fail("HC recent must never read an active bridge credential");
-      },
-    });
-    SessionCommand({});
-    harness.effects[0]!();
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    harness.reset();
-    const result = SessionCommand({});
-    assert.equal(result.type, scenario === "valid" ? "HerdrSession" : "SessionList");
-    assert.equal(closed, 1);
-  }
+    },
+    loadConnection() {
+      assert.fail("no native credential lookup");
+    },
+  });
+  SessionCommand({});
+  harness.effects[0]!();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  harness.reset();
+  const result = SessionCommand({});
+  assert.equal(result.type, "HerdrSession");
+  assert.deepEqual(result.props.target, target);
+  result.props.onUnavailable("Program changed");
+  harness.reset();
+  assert.equal(SessionCommand({}).type, "SessionList");
 });
 
 test("Agent Sessions opens the catalogue even with a saved recent session while Recent keeps resume semantics", () => {
@@ -2345,4 +2356,88 @@ test("right attachment menu removes without Actions, keeps failed drafts, and pr
   assert.equal(draft.imageId, undefined);
   assert.equal(draft.text, "keep this comment");
   assert.deepEqual(released, ["original"]);
+});
+
+test("200-message reading, editing and single streamed updates preserve cached Markdown and live actions", async () => {
+  const h = viewHarness();
+  const memo: Array<{ deps: unknown[]; value: unknown }> = [];
+  let slot = 0,
+    formats = 0,
+    text = "";
+  const messages = Array.from({ length: 200 }, (_, i) => ({
+    id: String(i),
+    text: "## Reply " + i + "\n\n" + "long ".repeat(400),
+    createdAt: i + 1,
+    state: "accepted",
+    role: "assistant",
+  }));
+  const feed = {
+    snapshot: { session: sessionFixture(), messages, interactions: [] },
+    connection: "live",
+    connectionKey: "key",
+    hub: { current: { now: () => 1 } },
+  };
+  const { Conversation } = viewLogic(
+    [
+      "project",
+      "title",
+      "sessionStatus",
+      "knownOnline",
+      "messageStatus",
+      "sendUnavailable",
+      "conversationSelection",
+      "interactionGroups",
+      "Conversation",
+    ],
+    {
+      ...h.globals,
+      useHub: () => feed,
+      useDraft: () => ({
+        ready: true,
+        text,
+        change: (next: string) => {
+          text = next;
+        },
+      }),
+      useNavigation: () => ({ push() {} }),
+      messageMarkdown: (value: string) => {
+        formats++;
+        return messageMarkdown(value);
+      },
+      useMemo: (fn: () => unknown, deps: unknown[]) => {
+        const index = slot++;
+        if (!memo[index] || deps.some((dep, j) => !Object.is(dep, memo[index]!.deps[j])))
+          memo[index] = { deps, value: fn() };
+        return memo[index]!.value;
+      },
+    },
+  );
+  const render = () => {
+    slot = 0;
+    h.reset();
+    return Conversation({ bindingId: "session", connectionKey: "key", profileId: "server" });
+  };
+  let tree = render();
+  assert.equal(formats, 200);
+  tree.props.onSelectionChange("10");
+  for (let i = 1; i <= 80; i++) {
+    tree.props.onSearchTextChange("d".repeat(i));
+    tree = render();
+    assert.equal(tree.props.searchText.length, i);
+    assert.equal(tree.props.selectedItemId, "10");
+  }
+  assert.equal(formats, 200);
+  feed.snapshot = { ...feed.snapshot, messages: [...messages.slice(0, 199), { ...messages[199]!, text: "updated" }] };
+  tree = render();
+  assert.equal(formats, 201);
+  assert.equal(tree.props.selectedItemId, "10");
+  const full = views(tree).find((v) => v.props.title === "Read Full Width")!;
+  full.props.onAction();
+  tree = render();
+  assert.match(tree.props.markdown, /Reply 10/);
+  views(tree)
+    .find((v) => v.props.title === "Jump to Latest Reply")!
+    .props.onAction();
+  assert.equal(render().props.markdown, "updated");
+  assert.equal(formats, 201);
 });

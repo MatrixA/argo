@@ -110,3 +110,71 @@ test("restart persists a cursor change for offline, unknown and expired state", 
     assert.equal(snapshot.messages[0]?.state, "unknown"); assert.equal(snapshot.interactions[0]?.state, "expired");
   } finally { store.close(); rmSync(directory, { recursive: true, force: true }); }
 });
+
+function fixture(t: test.TestContext) {
+  const directory = mkdtempSync(join(tmpdir(), "argo-transition-"));
+  const store = new Store(join(directory, "test.sqlite"));
+  t.after(() => { store.close(); rmSync(directory, { recursive: true, force: true }); });
+  const { bindingId: b } = store.createGrant("synthetic", "claude");
+  const g = store.register(b, frame);
+  let seq = 0;
+  const event = (e: Parameters<Store["acceptEvent"]>[2]) => store.acceptEvent(b, String(++seq), e);
+  event({type:"status",status:"ready"});
+  store.enqueue(b,g,"a","first");
+  store.enqueue(b,g,"b","next");
+  return {store,b,g,event};
+}
+
+test("completion while runtime is busy cannot launch the next send before ready", t => {
+  const {store,b,event}=fixture(t);
+  store.nextCommand(b);
+  event({type:"status",status:"busy"});
+  event({type:"completed",messageId:"a"});
+  assert.equal(store.nextCommand(b),undefined);
+  event({type:"status",status:"waiting"});
+  assert.equal(store.nextCommand(b),undefined);
+  event({type:"status",status:"ready"});
+  assert.equal(store.nextCommand(b)?.type,"send");
+  assert.equal(store.snapshot(b).session.uncertainMessageId,undefined);
+});
+
+test("unknown survives busy, waiting and late receipts, but same-ID lookup still works", t=>{
+  const {store,b,g,event}=fixture(t);
+  const command=store.nextCommand(b)!;
+  event({type:"receipt",commandId:command.commandId,state:"unknown"});
+  for(const status of ["busy","waiting","ready"] as const) {
+    event({type:"status",status});
+    assert.throws(()=>store.enqueue(b,g,"new","third"));
+    assert.equal(store.enqueue(b,g,"a","first").state,"unknown");
+    assert.equal(store.nextCommand(b),undefined);
+  }
+  event({type:"completed",messageId:"a"});
+  store.nextCommand(b);
+  event({type:"receipt",commandId:command.commandId,state:"unknown"});
+  assert.equal(store.snapshot(b).session.status,"busy");
+});
+
+test("late streaming updates and reordered receipts cannot regress terminal states",t=>{
+  const {store,b,event}=fixture(t);
+  const command=store.nextCommand(b)!;
+  event({type:"message",messageId:"r",text:"final",final:true,replyTo:"a"});
+  event({type:"message",messageId:"r",text:"partial",final:false});
+  assert.equal(store.message(b,"r")?.text,"final");
+  event({type:"receipt",commandId:command.commandId,state:"accepted"});
+  event({type:"receipt",commandId:command.commandId,state:"submitted"});
+  assert.equal(store.message(b,"a")?.state,"accepted");
+  event({type:"completed",messageId:"b"});
+  assert.equal(store.message(b,"b")?.state,"queued");
+  event({type:"completed",messageId:"a"});
+  event({type:"completed",messageId:"a",error:"late"});
+  assert.equal(store.message(b,"a")?.state,"completed");
+});
+
+test("dispatch failure rolls back the command and in-flight marker together",t=>{
+  const {store,b}=fixture(t);
+  store.db.exec("CREATE TRIGGER fail_dispatch BEFORE INSERT ON sessions BEGIN SELECT RAISE(FAIL,'dispatch rollback'); END");
+  assert.throws(()=>store.nextCommand(b),/dispatch rollback/);
+  store.db.exec("DROP TRIGGER fail_dispatch");
+  const first=store.nextCommand(b);
+  assert.ok(first?.type==="send" && first.messageId==="a");
+});

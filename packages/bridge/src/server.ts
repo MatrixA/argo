@@ -121,7 +121,19 @@ export async function startBridge(options: BridgeOptions) {
       const binding=id.parse(match[1]), resource=match[2], requestId=match[3];
       if(req.method==="GET" && !resource) {
         const before=z.coerce.number().int().positive().parse(url.searchParams.get("before")??Number.MAX_SAFE_INTEGER);
+        if(url.searchParams.get("view")==="live"){
+          const since=url.searchParams.has("since")?z.coerce.number().int().nonnegative().parse(url.searchParams.get("since")):undefined;
+          json(res,200,store.live(binding,url.searchParams.has("before")?before:undefined,since,url.searchParams.get("epoch")??undefined));return;
+        }
         json(res,200,store.snapshot(binding,before)); return;
+      }
+      if(req.method==="GET" && resource==="messages" && requestId) {
+        json(res,200,store.lookup(binding,id.parse(requestId)));return;
+      }
+      if(req.method==="POST" && resource==="interactions" && !requestId){
+        // Keep search text out of URLs.
+        const page=z.object({before:z.number().int().positive().optional(),search:z.string().max(MAX_TEXT)}).strict().parse(await authorizedBody());
+        json(res,200,store.history(binding,page.before??Number.MAX_SAFE_INTEGER,page.search));return;
       }
       if(req.method==="DELETE" && !resource) {
         store.revoke(binding); sockets.get(binding)?.send(JSON.stringify({type:"revoked"})); sockets.get(binding)?.close(1000,"Unbound");
@@ -129,7 +141,7 @@ export async function startBridge(options: BridgeOptions) {
       }
       if(req.method==="POST" && resource==="messages") {
         const input=z.object({generation:id,messageId:id,text:z.string().min(1).max(MAX_TEXT).refine(s=>s.trim().length>0,"Message is empty"),image:imageUploadSchema.optional()}).strict().parse(await authorizedBody(4*Math.ceil(MAX_IMAGE_BYTES/3)+600_000));
-        const message=store.enqueue(binding,input.generation,input.messageId,input.text,input.image); pump(binding); json(res,202,message); return;
+        const message=store.enqueue(binding,input.generation,input.messageId,input.text,input.image); pump(binding); res.setHeader("X-Argo-Cursor",store.cursor()); json(res,202,message); return;
       }
       if(req.method==="POST" && resource==="interactions" && requestId) {
         const input=z.object({generation:id,decision:z.enum(["allow","deny"]).optional(),answers:z.record(z.string(),z.array(z.string().max(10_000))).optional()}).strict().parse(await authorizedBody());

@@ -28,7 +28,7 @@ Open **Screenshot and Comment** to select a screen region, then type a comment i
 
 Images travel as actual bytes to the Agent machine. Updated native bridges/connectors support Claude pull, registered Claude Channels and experimental Codex localImage input. Herdr uses its optional terminal.put method for identified idle/done Claude/Codex Agents, including HC-configured remote terminals. Unsupported targets show an update/capability explanation before sending. An uploaded file alone is not a successful Agent submission or proof of image reading.
 
-**Source update required:** the existing fixed v0.1.4 runtime download predates image support. Build this source and explicitly reconnect the original Agent to use native attachments. Installing this extension alone does not upgrade a remote bridge or connector. Completed native attachments are retained for up to seven days with lazy cleanup and a 100 MiB per-binding budget; pending/unknown attachments remain until completion or unbind. Mac image copies use a private 100 MiB cache with delayed cleanup for released drafts. Herdr files follow terminal lifetime and its upload budget. User originals are never deleted.
+**Native image support** requires [Argo v0.1.5](https://github.com/MatrixA/argo/releases/tag/v0.1.5) on both the Bridge and Connector. Finish any active turn, preserve the private `ARGO_HOME`, stop the old Argo Bridge and start it with the new launcher. Reconnect the original Agent with the updated Connector. Keep the native Agent and its session running. Installing this extension alone does not upgrade a remote bridge or connector. Completed native attachments are retained for up to seven days with lazy cleanup and a 100 MiB per-binding budget; pending/unknown attachments remain until completion or unbind. Mac image copies use a private 100 MiB cache with delayed cleanup for released drafts. Herdr files follow terminal lifetime and its upload budget. User originals are never deleted.
 
 See [image delivery and acceptance boundaries](docs/image-attachments-handoff.md).
 
@@ -38,13 +38,13 @@ See [image delivery and acceptance boundaries](docs/image-attachments-handoff.md
 - Claude Code with its Bash tool for on-demand pull attachment. Channels support is optional. Codex needs a shared App Server and `app-server proxy` support.
 - For remote connections: Node.js and the connector on the Agent machine, plus a working loopback transport to the chosen bridge. Existing SSH LocalForward or RemoteForward both work; the bridge can run on the Mac or a server.
 
-The GitHub self-service installer is pinned to release `v0.1.4`, including server-first installation, signed discovery and separate Mac-client pairing. Load the Raycast extension from this checkout. Codex remains experimental; release availability is not proof that an arbitrary running Codex session can attach.
+The GitHub self-service installer is pinned to release `v0.1.5`, including server-first installation, signed discovery and separate Mac-client pairing. Load the Raycast extension from this checkout. Codex remains experimental; release availability is not proof that an arbitrary running Codex session can attach.
 
 The protocols are evolving. Development used Claude Code 2.1.314 and Codex CLI 0.157.1. A successful build or mock test is not proof that your installation enables these experimental features.
 
 ## Start with an uninstalled server Agent
 
-Give the existing Agent this public entry point: [server-setup.md](docs/server-setup.md). The instructions begin with no Argo installation, no bridge URL and no pairing code. The Agent downloads and inspects the pinned v0.1.4 installer, runs `--server`, prepares a server-local bridge and joins its exact current session using the supported adapter. Installation does not start another model or alter Agent security policy.
+Give the existing Agent this public entry point: [server-setup.md](docs/server-setup.md). The instructions begin with no Argo installation, no bridge URL and no pairing code. The Agent downloads and inspects the pinned v0.1.5 installer, runs `--server`, prepares a server-local bridge and joins its exact current session using the supported adapter. Installation does not start another model or alter Agent security policy.
 
 The Agent prints its complete server endpoint, such as `http://127.0.0.1:49120`, on its own line in terminal output and the final response, plus a short-lived **Mac pairing code**. VS Code can detect the terminal URL when automatic forwarding is enabled. Confirm the actual Mac mapping in its Ports view; otherwise use Forward a Port manually. Forward that port with ordinary Local Port Forwarding (for example VS Code Ports) into an unused **Mac loopback port 49120–49139**. Open Argo's **Find Forwarded Server Bridges**, select the discovered identity, and enter the code once. No Remote Forward, bridge-address entry or admin-file transfer is needed. Port forwarding is still necessary and is not automatically created by installing the extension. Discovery range is configurable, with a maximum of 64 loopback ports.
 
@@ -70,7 +70,7 @@ Use `ARGO_HOME=/private/path` to isolate an installation, or `serve --port PORT`
 
 ### Load the Raycast extension
 
-Argo is available in the [Raycast Store](https://www.raycast.com/fernando_jacob/argo) as a self-configured companion UI. Its [initial Store submission](https://github.com/raycast/extensions/pull/32995) merged on 2026-11-13. Updates require a separate pull request to `raycast/extensions`; pushing this repository does not update the Store listing. Runtime v0.1.4 contains the client-revocation patch; Codex native acceptance remains experimental. See the [Store update and standalone build guide](docs/raycast-store.md).
+Argo is available in the [Raycast Store](https://www.raycast.com/fernando_jacob/argo) as a self-configured companion UI. Its [initial Store submission](https://github.com/raycast/extensions/pull/32995) merged on 2026-11-13. Updates require a separate pull request to `raycast/extensions`; pushing this repository does not update the Store listing. Runtime v0.1.5 retains the v0.1.4 client-revocation patch and adds image support, incremental reads and a bounded event queue. Codex native acceptance remains experimental. See the [Store update and standalone build guide](docs/raycast-store.md).
 
 ```sh
 npm run dev --workspace extensions/raycast
@@ -79,6 +79,8 @@ npm run dev --workspace extensions/raycast
 Open **Argo → Agent Sessions** in Raycast. Use **Connection Setup** to choose where the bridge and Agent run, keep an existing tunnel, or add/switch bridge connections. **Use an Existing Bridge** takes a private configuration file path and **Address From This Mac**; it verifies authenticated access before switching. Saved profiles contain references and per-Mac loopback URL overrides, never token contents. The default remains `~/.argo/client.json`, or the configured preference path. **Agent Sessions** opens all sources; **Recent Agent Session** resumes the last valid conversation. Set a global shortcut for direct access; use **All Sessions** to switch Agents across paired bridges.
 
 For a new server bridge, prefer signed discovery and one-time Mac pairing above. For legacy/manual setups only, [export/import its admin file privately](docs/topologies.md#export-and-import-admin-access-privately). For Agents, create separate scoped pairing prompts and enter **Address From Agent** as seen on their own machine. Admin import is not Agent pairing. The same bridge can serve Mac and server Agents at once.
+
+**Recent Agent Session** restores the exact local draft while validating the destination. Native replies stay in memory on the Mac. The v0.1.5 Bridge supports incremental reads, paged request history and delivery lookup. The extension falls back to full snapshots with older Bridges. **⌘⇧F** toggles full-width reading and **⌘J** returns to the latest reply. A busy Bridge offers **Queue Message**. An uncertain result must be checked before continuing.
 
 Type a short prompt into the conversation's search bar and use **Send Message**. Use **Compose Message** or **⌘N** for longer input. Replies are Markdown details, not the private Raycast AI chat surface. Opening a conversation selects its latest Agent reply. Sending a message automatically selects its matching reply when it arrives and follows subsequent reply updates. Selecting another item stops following until you send again. Only explicitly submitted text is sent. No screen, browser page, or selected text is collected automatically.
 
@@ -301,6 +303,8 @@ This confirmation can release queued prompts. The original Agent must report rea
 Data is stored on the bridge machine in `~/.argo/bridge.sqlite` and the Agent machine's `~/.argo/outbox/`. History currently remains until the user removes the relevant data while the service is stopped. Revocation is not deletion. Back up anything needed before removing the database. There is no automatic retention or cloud backup.
 
 ## Verification
+
+The [glossary](CONTEXT.md) and [state machines](docs/state-machines.md) describe delivery, review and recovery. See the [performance report](docs/performance.md) for local benchmarks, desktop acceptance and measurement limits. Run `npm run bench` for a short synthetic comparison or `npm run soak -- 1800` for a 30-minute loopback run.
 
 [Dedicated real local Claude acceptance](docs/local-acceptance.md) verified same-session direct-loopback messages and pre-attachment context recall with v0.1.4. This is separate from synthetic protocol and approval tests.
 

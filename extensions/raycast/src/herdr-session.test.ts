@@ -1,3 +1,4 @@
+import { RowCache, terminalComposer } from "./session-state.js";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -39,6 +40,8 @@ function logic(names: string[], globals: Record<string, unknown> = {}) {
       },
     }).outputText + `\n({${names.join(",")}})`,
     {
+      environment: { supportPath: "test" },
+      withDraftLock: (_path: string, _key: string, work: () => unknown) => work(),
       exports: {},
       Error,
       createHash,
@@ -409,6 +412,9 @@ function componentHarness(names: string[], globals: Record<string, unknown>) {
   const context = {
     ...helpers,
     ...localLogic,
+    RowCache,
+    terminalComposer,
+    useMemo: (fn: () => unknown) => fn(),
     HcConversation,
     safeMarkdown,
     messageMarkdown,
@@ -1984,4 +1990,85 @@ test("HC image selection retains bytes before saving a draft and preserves the p
     assert.equal(state.drafts.imageId, fail ? previous : selected);
     assert.equal(state.drafts.task, "keep comment");
   }
+});
+
+test("screen subscription takes one initial capture and immediately follows events during a slow read", async () => {
+  const calls: string[] = [];
+  let change!: (event: { type: string; terminal?: string }) => void;
+  const pending = deferred<{ text: string; complete: boolean; how: string }>();
+  let count = 0;
+  const client = {
+    core: { id: "host" },
+    async observe(fn: typeof change) {
+      calls.push("observe");
+      change = fn;
+      change({ type: "snapshot" });
+      return () => {};
+    },
+    async get() {
+      return terminal();
+    },
+    async read() {
+      calls.push("read");
+      count++;
+      if (count === 2) return pending.promise;
+      return { text: "screen " + count, complete: true, how: "screen" };
+    },
+    close() {},
+  };
+  const h = componentHarness(["useHcScreen"], {
+    HcClient: { connect: async () => client },
+    setTimeout: () => 1,
+    clearTimeout() {},
+  });
+  h.render("useHcScreen", target, true);
+  h.flush();
+  await settle();
+  assert.deepEqual(calls, ["observe", "read"]);
+  change({ type: "status", terminal: "remote/t1" });
+  await settle();
+  for (let i = 0; i < 10; i++) change({ type: "status", terminal: "remote/t1" });
+  pending.resolve({ text: "stale", complete: true, how: "screen" });
+  await settle();
+  assert.equal(count, 3);
+  const feed = h.render("useHcScreen", target, true);
+  assert.equal(feed.screen.capture.text, "screen 3");
+  assert.equal(feed.screen.stable, true);
+  h.cleanup();
+});
+
+test("edits coalesce per terminal and a same-text edit in another view survives delayed input", async () => {
+  const store = storage();
+  const a = local("coalesce", store);
+  await a.load();
+  let writes = 0;
+  const save = store.setItem;
+  store.setItem = async (key, value) => {
+    writes++;
+    await save(key, value);
+  };
+  for (let i = 0; i < 100; i++) a.change("task", "edit" + i);
+  a.change("answer", "other");
+  await settle();
+  assert.equal(writes, 1);
+  const b = local("coalesce", store);
+  await b.load();
+  const pending = deferred<void>();
+  const sent = a.run(
+    "task",
+    "edit99",
+    async () => true,
+    () => pending.promise,
+    () => true,
+  );
+  await settle();
+  b.change("task", "replacement");
+  b.change("task", "edit99");
+  await settle();
+  pending.resolve();
+  assert.equal((await sent).cleared, false);
+  const current = local("coalesce", store);
+  await current.load();
+  assert.equal(current.drafts.task, "edit99");
+  assert.equal(current.drafts.answer, "other");
 });

@@ -1,3 +1,4 @@
+import { Outbox } from "./outbox.js";
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync, chmodSync, lstatSync, readdirSync, writeFileSync, renameSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -19,7 +20,8 @@ export class Connection {
   private adapter?:Adapter;
   private name?:string;
   private chain=Promise.resolve();
-  private sent=new Set<string>();
+  private readonly outbox: Outbox;
+  private lastCleanup=0;
   private readyWaiters:Array<()=>void>=[];
   onRevoked:()=>void=()=>{};
   onError:(message:string)=>void=message=>console.error(message);
@@ -32,7 +34,9 @@ export class Connection {
       CREATE TABLE IF NOT EXISTS outbox (id TEXT PRIMARY KEY,data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS commands (id TEXT PRIMARY KEY,data TEXT NOT NULL,state TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS images (id TEXT PRIMARY KEY,path TEXT NOT NULL,size INTEGER NOT NULL,completed INTEGER);
+      CREATE INDEX IF NOT EXISTS expired_files ON images(completed) WHERE completed IS NOT NULL;
       CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY,value TEXT NOT NULL);`);
+    this.outbox=new Outbox(this.db);
     const bound=this.db.prepare("SELECT value FROM metadata WHERE key='binding'").get();
     if(bound&&bound.value!==credential.bindingId)throw new Error("Outbox belongs to another binding");
     this.db.prepare("INSERT OR IGNORE INTO metadata VALUES ('binding',?)").run(credential.bindingId);
@@ -46,12 +50,9 @@ export class Connection {
       const command=row ? JSON.parse(String(row.data)) as Command : undefined;
       if(command?.type==="send")this.db.prepare("UPDATE images SET completed=COALESCE(completed,?) WHERE id=?").run(Date.now(),command.messageId);
     }
-    this.cleanImages();
+    if(event.type!=='message' || event.final || Date.now()-this.lastCleanup>=60_000) this.cleanImages();
     if(event.type==="status")this.db.prepare("INSERT OR REPLACE INTO metadata VALUES ('status',?)").run(JSON.stringify(event));
-    const n=Number(this.db.prepare("SELECT count(*) AS n FROM outbox").get()?.n);
-    if(n>=10_000)throw new Error("Offline event outbox is full; reconnect before continuing");
-    const eventId=randomUUID();
-    this.db.prepare("INSERT INTO outbox VALUES (?,?)").run(eventId,JSON.stringify(event));
+    this.outbox.append(randomUUID(),JSON.stringify(event));
     this.flush();
   };
   start(adapter:Adapter,name?:string) {
@@ -90,18 +91,27 @@ export class Connection {
       if([401,403].includes(res.statusCode??0)){this.onError("Connector credential was rejected; pairing is required");this.revoke();}
       else socket.terminate(); // End rejected handshakes so close schedules the normal retry.
     });
+    let restoreStatus = false;
+    const reportStatus = () => {
+      // A saturated outbox must receive an ACK before appending anything.
+      // Never turn capacity pressure into a fatal registration failure.
+      if (!restoreStatus || this.outbox.full) return;
+      restoreStatus = false;
+      const state=this.db.prepare("SELECT value FROM metadata WHERE key='status'").get();
+      if(state)this.emit(JSON.parse(String(state.value)) as AgentEvent);
+    };
     socket.on("message",raw=>{
       try {
         const frame=serverFrameSchema.parse(JSON.parse(raw.toString()));
         if(frame.type==="registered") {
-          this.generation=frame.generation;this.registered=true;this.retry=500;this.sent.clear();
+          this.generation=frame.generation;this.registered=true;this.retry=500;this.outbox.reset();
           this.flush();
           // Re-send the latest runtime status after reconnect, even when its original event was ACKed.
-          const state=this.db.prepare("SELECT value FROM metadata WHERE key='status'").get();
-          if(state)this.emit(JSON.parse(String(state.value)) as AgentEvent);
+          restoreStatus=true;
+          reportStatus();
           for(const waiter of this.readyWaiters.splice(0))waiter();
         } else if(frame.type==="ack") {
-          this.db.prepare("DELETE FROM outbox WHERE id=?").run(frame.eventId);this.sent.delete(frame.eventId);
+          this.outbox.acknowledge(frame.eventId);reportStatus();this.flush();
         } else if(frame.type==="command") {
           if(!this.registered||frame.generation!==this.generation)throw new Error("Stale command");
           this.chain=this.chain.then(()=>this.execute(frame.command)).catch(()=>this.onError("Connector command processing failed"));
@@ -110,20 +120,19 @@ export class Connection {
       } catch {socket.close(1008,"Invalid bridge frame");}
     });
     socket.on("close",code=>{
-      this.registered=false;this.sent.clear();
+      this.registered=false;this.outbox.reset();
       if(code===1008){this.onError("Session identity rejected; create a new binding");this.stopNetwork();return;}
       if(!this.stopped)this.timer=setTimeout(()=>this.connect(),this.retry=Math.min(this.retry*2,10_000));
     });
   }
   private flush() {
     if(!this.registered||this.socket?.readyState!==WebSocket.OPEN)return;
-    for(const row of this.db.prepare("SELECT id,data FROM outbox ORDER BY rowid").all()) {
-      const eventId=String(row.id);if(this.sent.has(eventId))continue;
-      this.socket.send(JSON.stringify({type:"event",eventId,event:JSON.parse(String(row.data))}));this.sent.add(eventId);
-    }
+    const socket=this.socket;
+    this.outbox.flush((eventId,data)=>socket.send(JSON.stringify({type:"event",eventId,event:JSON.parse(data)})));
   }
   private imageDirectory() { return join(home(),"images",this.credential.bindingId); }
   private cleanImages() {
+    this.lastCleanup=Date.now();
     for(const row of this.db.prepare("SELECT id,path FROM images WHERE completed<=?").all(Date.now()-7*24*60*60_000)) {
       rmSync(String(row.path),{force:true});this.db.prepare("DELETE FROM images WHERE id=?").run(String(row.id));
     }

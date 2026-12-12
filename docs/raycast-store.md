@@ -1,6 +1,6 @@
 # Raycast Store publication and updates
 
-[Argo is published in the Raycast Store](https://www.raycast.com/fernando_jacob/argo). Its [initial Store PR #32995](https://github.com/raycast/extensions/pull/32995) merged on 2026-11-13 as commit `9fe3617a91159f550a60587441745a5a21de435c`. The published extension includes direct Herdr terminal control alongside Argo bridges and pins the patched v0.1.4 bridge runtime. Screenshot comments and input-bar attachment controls are under review in [Store update PR #33548](https://github.com/raycast/extensions/pull/33548). Codex populated-thread and native multi-client approval acceptance remain unverified.
+[Argo is published in the Raycast Store](https://www.raycast.com/fernando_jacob/argo). Its [initial Store PR #32995](https://github.com/raycast/extensions/pull/32995) merged on 2026-11-13 as commit `9fe3617a91159f550a60587441745a5a21de435c`. The published extension includes direct Herdr terminal control alongside Argo bridges and pins the patched v0.1.4 bridge runtime. [Screenshot comments and input-bar attachment controls](https://github.com/raycast/extensions/pull/33548) merged on 2026-11-15. The next update pins v0.1.5 and preserves the upstream Store description. Codex populated-thread and native multi-client approval acceptance remain unverified.
 
 Argo is prepared as a **self-configured companion extension**. The Store installs only the Mac UI. The separately installed bridge, connector, native Agent and loopback transport remain under the user's control. No hosted Argo service, model account, tunnel or background system service is bundled.
 
@@ -80,7 +80,7 @@ Greptile's review of Store PR #33548 identified valid reattachment-cleanup and a
 ## Submission status and boundaries
 
 - The public `fernando_jacob` Raycast profile was verified. No account was created or changed.
-- The initial submission was reviewed and merged. The Store listing offers Install Extension, and `raycast/extensions/main/extensions/argo` contains the published source. The subsequent screenshot and image-control update is open as [PR #33548](https://github.com/raycast/extensions/pull/33548).
+- The initial submission was reviewed and merged. The Store listing offers Install Extension, and `raycast/extensions/main/extensions/argo` contains the published source. The [screenshot and image-control update](https://github.com/raycast/extensions/pull/33548) also merged.
 - Dedicated real local Claude sending, replies and context recall passed. Cooperative pull keeps tool approvals in the terminal, not Raycast. Codex populated-thread rejoin and native multi-client approval routing remain unverified and are described as experimental.
 - Published v0.1.4 assets were anonymously downloaded and installed in a clean temporary home after publication. Discovery, pairing, synthetic messaging and revocation passed. Existing release assets and immutable tags were not overwritten.
 - The distribution build was reviewed in the actual Raycast app. The listing prominently requires self-configuration.
@@ -97,9 +97,9 @@ The initial PR was updated under the user's explicit publication authorization a
 4. Prepare a new branch in the author's `MatrixA/raycast-extensions` fork from current upstream `raycast/extensions/main`, and update only `extensions/argo` with the reviewed export. Check for upstream contributions before replacing files.
 5. Open an update PR against `raycast/extensions:main`, or use the official `ray publish` flow from a standalone Git checkout. Publishing authenticates with GitHub and opens a public PR. Once reviewers accept and merge it, Raycast automatically publishes the update to the Store.
 
-The earlier `argo-store-submission` branch belongs to the merged initial PR and must not be treated as an open update submission. The verified Store history contains only Initial Version, and the upstream directory has no later contribution as of 2026-11-15. Do not run `publish` as part of validation. Use the attribution required by the working session on commits and the pull-request description.
+The earlier `argo-store-submission` branch belongs to the merged initial PR and must not be treated as an open update submission. Preserve both published changelog entries and check for further upstream changes before exporting. Do not run `publish` as part of validation. Use the attribution required by the working session on commits and the pull-request description.
 
-Store publication updates the Mac extension only. The screenshot feature's native image transport still requires an updated source-built bridge and connector; the fixed v0.1.4 runtime is unchanged. Herdr uses its optional `terminal.put` capability. A Store PR must preserve these prerequisites rather than imply that it upgrades users' runtimes or binds their global shortcuts.
+Store publication updates the Mac extension only. Native image transport requires v0.1.5 of the Bridge and Connector. The fixed v0.1.4 download is unchanged. Herdr uses its optional `terminal.put` capability. A Store PR must preserve these prerequisites rather than imply that it upgrades users' runtimes or binds their global shortcuts.
 
 Official references:
 
